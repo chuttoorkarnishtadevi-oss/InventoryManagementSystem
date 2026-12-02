@@ -152,6 +152,25 @@ class YarnPage:
         self.scroll_frame.bind("<Configure>", self.update_scroll_region)
         self.canvas.bind("<Configure>", self.resize_scroll_frame)
 
+    def type_key(self, value):
+        """Normalise type names for grouping and duplicate detection."""
+        return "".join(character for character in value.casefold() if character.isalnum())
+
+    def get_existing_yarn_types(self):
+        """Return one display name for each existing yarn type."""
+        names = {}
+        for entry in self.yarn_items:
+            name = entry["yarn_type"].strip()
+            key = self.type_key(name)
+            if not key:
+                continue
+            # Prefer the established spelling when legacy duplicates exist.
+            if key == "tshirt":
+                names[key] = "T-shirt"
+            else:
+                names.setdefault(key, name)
+        return sorted(names.values(), key=str.casefold)
+
     # ==========================================================
     # DATABASE LOAD
     # ==========================================================
@@ -356,7 +375,49 @@ class YarnPage:
             return entry
 
         add_label("Yarn Type", (0, 5))
-        type_entry = add_entry()
+
+        # Reuse existing yarn types instead of creating spelling variants.
+        existing_types = self.get_existing_yarn_types()
+        create_new_option = "+ Add New Type"
+        matching_existing_type = None
+        if editing:
+            matching_existing_type = next(
+                (
+                    existing_type for existing_type in existing_types
+                    if self.type_key(existing_type) == self.type_key(item["yarn_type"])
+                ),
+                None
+            )
+
+        type_var = tk.StringVar(
+            value=matching_existing_type if editing and matching_existing_type else (
+                existing_types[0] if existing_types else create_new_option
+            )
+        )
+        type_combo = ttk.Combobox(
+            form,
+            textvariable=type_var,
+            values=existing_types + [create_new_option],
+            state="readonly",
+            font=("Segoe UI", 10)
+        )
+        type_combo.pack(fill="x", ipady=5)
+
+        new_type_entry = ttk.Entry(form, font=("Segoe UI", 10))
+        if not existing_types:
+            type_var.set(create_new_option)
+            new_type_entry.pack(fill="x", ipady=6, pady=(6, 0))
+            if editing:
+                new_type_entry.insert(0, item["yarn_type"])
+
+        def update_type_fields(event=None):
+            if type_var.get() == create_new_option:
+                if not new_type_entry.winfo_manager():
+                    new_type_entry.pack(fill="x", ipady=6, pady=(6, 0))
+            else:
+                new_type_entry.pack_forget()
+
+        type_combo.bind("<<ComboboxSelected>>", update_type_fields)
 
         add_label("Colour Type", (12, 5))
         colour_type = tk.StringVar(
@@ -513,14 +574,17 @@ class YarnPage:
         cost_entry = add_entry()
 
         if editing:
-            type_entry.insert(0, item["yarn_type"])
             colour1_entry.insert(0, item["colour_1"])
             if item["colour_2"]:
                 colour2_entry.insert(0, item["colour_2"])
             cost_entry.insert(0, str(item["unit_cost"]))
 
         def save_item():
-            yarn_type = type_entry.get().strip()
+            if type_var.get() == create_new_option:
+                yarn_type = new_type_entry.get().strip()
+            else:
+                yarn_type = type_var.get().strip()
+
             colour1 = colour1_entry.get().strip()
             colour2 = colour2_entry.get().strip()
             selected_colour_type = colour_type.get()
@@ -615,7 +679,8 @@ class YarnPage:
                             INNER JOIN yarn_details AS yd
                                 ON yd.item_id = ii.item_id
                             WHERE ii.category = 'yarn'
-                              AND LOWER(yd.yarn_type) = LOWER(%s)
+                              AND REGEXP_REPLACE(LOWER(yd.yarn_type), '[^a-z0-9]', '', 'g')
+                                  = REGEXP_REPLACE(LOWER(%s), '[^a-z0-9]', '', 'g')
                               AND yd.colour_type = %s
                               AND LOWER(yd.colour_1) = LOWER(%s)
                               AND LOWER(COALESCE(yd.colour_2, ''))
@@ -845,8 +910,14 @@ class YarnPage:
         ]
 
         groups = {}
+        type_labels = {}
         for item in filtered:
-            groups.setdefault(item["yarn_type"], []).append(item)
+            key = self.type_key(item["yarn_type"])
+            groups.setdefault(key, []).append(item)
+            if key == "tshirt":
+                type_labels[key] = "T-shirt"
+            else:
+                type_labels.setdefault(key, item["yarn_type"].strip())
 
         self.type_count.config(text=f"{len(groups)} types")
 
@@ -861,15 +932,16 @@ class YarnPage:
             self.create_summary_cards()
             return
 
-        for yarn_type in sorted(groups, key=str.casefold):
-            items = groups[yarn_type]
+        for type_key in sorted(groups, key=lambda key: type_labels[key].casefold()):
+            items = groups[type_key]
+            yarn_type = type_labels[type_key]
             section = tk.Frame(
                 self.scroll_frame,
                 bg=self.colour("white", "#FFFFFF")
             )
             section.pack(fill="x", padx=18, pady=6)
 
-            is_expanded = yarn_type in self.expanded_types or bool(query)
+            is_expanded = type_key in self.expanded_types or bool(query)
 
             header = tk.Frame(
                 section,
@@ -901,12 +973,12 @@ class YarnPage:
 
             header.bind(
                 "<Button-1>",
-                lambda event, name=yarn_type: self.toggle_type(name)
+                lambda event, name=type_key: self.toggle_type(name)
             )
             for child in header.winfo_children():
                 child.bind(
                     "<Button-1>",
-                    lambda event, name=yarn_type: self.toggle_type(name)
+                    lambda event, name=type_key: self.toggle_type(name)
                 )
 
             if is_expanded:

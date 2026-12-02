@@ -1,6 +1,7 @@
 
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
+from database import connect_db
 
 
 class AdminDashboard:
@@ -351,118 +352,214 @@ class AdminDashboard:
     # DASHBOARD OVERVIEW
     # ==================================
 
+    def get_dashboard_data(self):
+        """Read live summary figures and recent stock activity from Neon."""
+        data = {
+            "item_count": 0,
+            "inventory_value": 0,
+            "low_stock_count": 0,
+            "employee_count": 0,
+            "recent": [],
+            "error": None
+        }
+
+        try:
+            with connect_db() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT
+                            COUNT(*) AS item_count,
+                            COALESCE(SUM(
+                                CASE
+                                    WHEN ii.category = 'yarn' THEN
+                                        COALESCE((
+                                            SELECT SUM(yrg.roll_count)
+                                            FROM yarn_roll_groups AS yrg
+                                            WHERE yrg.item_id = ii.item_id
+                                        ), 0) * ii.unit_cost
+                                    ELSE ii.quantity * ii.unit_cost
+                                END
+                            ), 0) AS inventory_value,
+                            COUNT(*) FILTER (WHERE ii.quantity <= 5) AS low_stock_count
+                        FROM inventory_items AS ii
+                    """)
+                    row = cursor.fetchone()
+                    data["item_count"] = int(row[0] or 0)
+                    data["inventory_value"] = float(row[1] or 0)
+                    data["low_stock_count"] = int(row[2] or 0)
+
+                    cursor.execute("""
+                        SELECT COUNT(*)
+                        FROM users
+                        WHERE role = 'employee' AND is_active = TRUE
+                    """)
+                    data["employee_count"] = int(cursor.fetchone()[0] or 0)
+
+                    cursor.execute("""
+                        SELECT
+                            st.transaction_date,
+                            st.movement_type,
+                            ii.item_name,
+                            st.quantity,
+                            ii.unit,
+                            COALESCE(u.full_name, 'System')
+                        FROM stock_transactions AS st
+                        INNER JOIN inventory_items AS ii
+                            ON ii.item_id = st.item_id
+                        LEFT JOIN users AS u
+                            ON u.user_id = st.user_id
+                        ORDER BY st.transaction_date DESC
+                        LIMIT 8
+                    """)
+                    data["recent"] = cursor.fetchall()
+
+        except Exception as error:
+            data["error"] = str(error)
+
+        return data
+
     def show_dashboard(self):
-
         self.clear_content()
+        data = self.get_dashboard_data()
 
+        heading = tk.Frame(self.content, bg=self.colors["background"])
+        heading.pack(fill="x")
         tk.Label(
-            self.content,
-            text="Overview",
+            heading, text="Overview",
             font=("Segoe UI", 22, "bold"),
-            bg=self.colors["background"],
-            fg=self.colors["text"]
-        ).pack(anchor="w")
+            bg=self.colors["background"], fg=self.colors["text"]
+        ).pack(side="left")
+
+        tk.Button(
+            heading, text="↻ Refresh",
+            command=self.show_dashboard,
+            font=("Segoe UI", 9, "bold"),
+            bg=self.colors["pink"], fg=self.colors["burgundy"],
+            activebackground=self.colors["pink_light"],
+            relief="flat", cursor="hand2", padx=14, pady=7
+        ).pack(side="right")
 
         tk.Label(
             self.content,
-            text="Here's an overview of your inventory.",
+            text="Live overview of your inventory and recent stock activity.",
             font=("Segoe UI", 10),
-            bg=self.colors["background"],
-            fg=self.colors["muted"]
-        ).pack(anchor="w", pady=(5, 22))
+            bg=self.colors["background"], fg=self.colors["muted"]
+        ).pack(anchor="w", pady=(5, 20))
 
-        # Summary cards
-        cards_frame = tk.Frame(
-            self.content,
-            bg=self.colors["background"]
-        )
-
+        cards_frame = tk.Frame(self.content, bg=self.colors["background"])
         cards_frame.pack(fill="x")
 
-        cards = [
-            ("Inventory Items", "—", "Total registered items"),
-            ("Inventory Value", "—", "Total stock value"),
-            ("Low Stock", "—", "Items needing attention"),
-            ("Employees", "—", "Registered employees")
-        ]
+        if data["error"]:
+            values = [
+                ("Inventory Items", "—", "Could not retrieve data"),
+                ("Inventory Value", "—", "Could not retrieve data"),
+                ("Low Stock", "—", "Could not retrieve data"),
+                ("Employees", "—", "Could not retrieve data")
+            ]
+        else:
+            values = [
+                ("Inventory Items", f'{data["item_count"]:,}', "Registered stock records"),
+                ("Inventory Value", f'Rs {data["inventory_value"]:,.2f}', "Quantity × unit cost"),
+                ("Low Stock", f'{data["low_stock_count"]:,}', "Quantity at or below 5 units"),
+                ("Employees", f'{data["employee_count"]:,}', "Active employee accounts")
+            ]
 
-        for title, value, description in cards:
-
+        for title, value, description in values:
             card = tk.Frame(
-                cards_frame,
-                bg=self.colors["white"],
+                cards_frame, bg=self.colors["white"],
                 highlightbackground=self.colors["border"],
                 highlightthickness=1
             )
-
-            card.pack(
-                side="left",
-                fill="both",
-                expand=True,
-                padx=(0, 12)
-            )
-
+            card.pack(side="left", fill="both", expand=True, padx=(0, 10))
             tk.Label(
-                card,
-                text=title,
-                font=("Segoe UI", 9, "bold"),
-                bg=self.colors["white"],
-                fg=self.colors["muted"]
-            ).pack(anchor="w", padx=15, pady=(18, 5))
-
+                card, text=title, font=("Segoe UI", 9, "bold"),
+                bg=self.colors["white"], fg=self.colors["muted"]
+            ).pack(anchor="w", padx=14, pady=(15, 5))
             tk.Label(
-                card,
-                text=value,
-                font=("Segoe UI", 23, "bold"),
-                bg=self.colors["white"],
-                fg=self.colors["burgundy"]
-            ).pack(anchor="w", padx=15)
-
+                card, text=value, font=("Segoe UI", 19, "bold"),
+                bg=self.colors["white"], fg=self.colors["burgundy"]
+            ).pack(anchor="w", padx=14)
             tk.Label(
-                card,
-                text=description,
-                font=("Segoe UI", 8),
-                bg=self.colors["white"],
-                fg=self.colors["muted"]
-            ).pack(anchor="w", padx=15, pady=(4, 18))
+                card, text=description, font=("Segoe UI", 8),
+                bg=self.colors["white"], fg=self.colors["muted"]
+            ).pack(anchor="w", padx=14, pady=(4, 15))
 
-        # Recent activity
+        if data["error"]:
+            tk.Label(
+                self.content,
+                text=f"Dashboard data could not be loaded from Neon:\n{data['error']}",
+                font=("Segoe UI", 9), bg=self.colors["background"],
+                fg="#A33A3A", wraplength=850, justify="left"
+            ).pack(anchor="w", pady=(12, 0))
+
         activity = tk.Frame(
-            self.content,
-            bg=self.colors["white"],
+            self.content, bg=self.colors["white"],
             highlightbackground=self.colors["border"],
             highlightthickness=1
         )
-
-        activity.pack(
-            fill="both",
-            expand=True,
-            pady=(28, 0)
-        )
+        activity.pack(fill="both", expand=True, pady=(24, 0))
 
         tk.Label(
-            activity,
-            text="Recent Stock Movements",
+            activity, text="Recent Stock Movements",
             font=("Segoe UI", 13, "bold"),
-            bg=self.colors["white"],
-            fg=self.colors["text"]
-        ).pack(anchor="w", padx=20, pady=(20, 8))
+            bg=self.colors["white"], fg=self.colors["text"]
+        ).pack(anchor="w", padx=18, pady=(16, 10))
 
-        tk.Label(
-            activity,
-            text="No stock transactions recorded yet.",
-            font=("Segoe UI", 10),
-            bg=self.colors["white"],
-            fg=self.colors["muted"]
-        ).pack(anchor="w", padx=20, pady=15)
+        table_frame = tk.Frame(activity, bg=self.colors["white"])
+        table_frame.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+        columns = ("date", "movement", "item", "quantity", "user")
+        tree = ttk.Treeview(
+            table_frame, columns=columns, show="headings", height=8
+        )
+        headings = {
+            "date": ("Date / Time", 150),
+            "movement": ("Movement", 115),
+            "item": ("Item", 250),
+            "quantity": ("Quantity", 120),
+            "user": ("Recorded By", 170)
+        }
+        for key, (label, width) in headings.items():
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=80, anchor="w")
+
+        y_scroll = ttk.Scrollbar(
+            table_frame, orient="vertical", command=tree.yview
+        )
+        tree.configure(yscrollcommand=y_scroll.set)
+        tree.pack(side="left", fill="both", expand=True)
+        y_scroll.pack(side="right", fill="y")
+
+        if not data["error"] and data["recent"]:
+            for record in data["recent"]:
+                timestamp, movement, item_name, quantity, unit, user_name = record
+                if hasattr(timestamp, "strftime"):
+                    date_text = timestamp.strftime("%d %b %Y, %H:%M")
+                else:
+                    date_text = str(timestamp)
+                tree.insert(
+                    "", "end",
+                    values=(
+                        date_text,
+                        str(movement).replace("_", " ").title(),
+                        item_name or "Unnamed item",
+                        f"{float(quantity or 0):,.2f} {unit or ''}".strip(),
+                        user_name or "System"
+                    )
+                )
+        elif not data["error"]:
+            tk.Label(
+                activity, text="No stock transactions recorded yet.",
+                font=("Segoe UI", 10), bg=self.colors["white"],
+                fg=self.colors["muted"]
+            ).pack(anchor="w", padx=20, pady=(0, 16))
 
         tk.Label(
             self.content,
-            text="Dashboard data will be connected to Neon PostgreSQL.",
-            font=("Segoe UI", 9, "italic"),
-            bg=self.colors["background"],
-            fg=self.colors["muted"]
-        ).pack(anchor="w", pady=15)
+            text="Low-stock indicator currently uses a quantity threshold of 5 in each item's stored unit.",
+            font=("Segoe UI", 8, "italic"),
+            bg=self.colors["background"], fg=self.colors["muted"]
+        ).pack(anchor="w", pady=(10, 0))
 
     # ==================================
     # CATEGORY PAGES
@@ -478,6 +575,28 @@ class AdminDashboard:
             from desktop_app.admin.yarn import YarnPage
 
             self.yarn_page = YarnPage(
+                self.content,
+                self.colors
+            )
+
+            return
+
+        if category == "Accessories":
+
+            from desktop_app.admin.accessories import AccessoriesPage
+
+            self.accessories_page = AccessoriesPage(
+                self.content,
+                self.colors
+            )
+
+            return
+
+        if category == "Tools":
+
+            from desktop_app.admin.tools import ToolsPage
+
+            self.tools_page = ToolsPage(
                 self.content,
                 self.colors
             )

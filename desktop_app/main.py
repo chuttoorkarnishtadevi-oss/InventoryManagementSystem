@@ -1,6 +1,7 @@
 
 import tkinter as tk
 from tkinter import messagebox
+import keyring
 
 from database import connect_db
 
@@ -21,7 +22,38 @@ class InventoryApplication:
         self.show_login()
 
         self.root.deiconify()
+
+        # Attempt automatic admin login after the window loads.
+        self.root.after(300, self.try_auto_login)
+
         self.root.mainloop()
+
+    # ==================================
+    # AUTOMATIC LOGIN
+    # ==================================
+
+    def try_auto_login(self):
+
+        try:
+            username = keyring.get_password(
+                "CraftStock",
+                "admin_username"
+            )
+
+            password = keyring.get_password(
+                "CraftStock",
+                "admin_password"
+            )
+
+            if username and password:
+                print("Attempting automatic admin login...")
+                self.handle_login(username, password)
+
+            else:
+                print("No saved credentials. Manual login required.")
+
+        except Exception as error:
+            print("Automatic login unavailable:", error)
 
     # ==================================
     # CLEAR WINDOW
@@ -75,17 +107,22 @@ class InventoryApplication:
                     user = cursor.fetchone()
 
             if not user:
-
                 messagebox.showerror(
                     "Login Failed",
                     "Incorrect username or password."
                 )
                 return
 
-            user_id, db_username, password_hash, full_name, role, is_active = user
+            (
+                user_id,
+                db_username,
+                password_hash,
+                full_name,
+                role,
+                is_active
+            ) = user
 
             if not is_active:
-
                 messagebox.showerror(
                     "Account Disabled",
                     "Your account has been deactivated."
@@ -93,7 +130,6 @@ class InventoryApplication:
                 return
 
             if not verify_password(password, password_hash):
-
                 messagebox.showerror(
                     "Login Failed",
                     "Incorrect username or password."
@@ -146,7 +182,6 @@ class InventoryApplication:
         self.clear_window()
 
         self.root.geometry("1250x780")
-
         self.root.configure(bg="#F8F5F5")
 
         self.root.title(
