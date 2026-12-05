@@ -1041,6 +1041,11 @@ class YarnPage:
             side="left", fill="x", expand=True, padx=12, pady=9
         )
 
+        total_rolls = sum(group["roll_count"] for group in item["roll_groups"])
+        if total_rolls <= 5:
+            tk.Label(row, text="●", font=("Segoe UI", 12, "bold"),
+                     fg="#D62828", bg=white).pack(side="left", padx=(10, 0))
+
         tk.Label(
             information,
             text=colour_name,
@@ -1048,10 +1053,6 @@ class YarnPage:
             bg=white,
             fg=self.colour("text", "#292526")
         ).pack(anchor="w")
-
-        total_rolls = sum(
-            group["roll_count"] for group in item["roll_groups"]
-        )
 
         tk.Label(
             information,

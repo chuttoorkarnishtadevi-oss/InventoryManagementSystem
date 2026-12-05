@@ -540,6 +540,9 @@ class ToolsPage:
         row.pack(fill="x", pady=4)
         info = tk.Frame(row, bg=white)
         info.pack(side="left", fill="x", expand=True, padx=12, pady=9)
+        if item["quantity"] <= 5:
+            tk.Label(row, text="●", font=("Segoe UI", 12, "bold"),
+                     fg="#D62828", bg=white).pack(side="left", padx=(10, 0))
         tk.Label(
             info, text=item["condition"],
             font=("Segoe UI", 10, "bold"), bg=white,

@@ -447,6 +447,9 @@ class AccessoriesPage:
         row.pack(fill="x", pady=4)
         info = tk.Frame(row, bg=white)
         info.pack(side="left", fill="x", expand=True, padx=12, pady=9)
+        if item["quantity"] <= 5:
+            tk.Label(row, text="●", font=("Segoe UI", 12, "bold"),
+                     fg="#D62828", bg=white).pack(side="left", padx=(10, 0))
         title = " • ".join(x for x in (
             item["material"], item["colour"], item["size"]) if x)
         tk.Label(info, text=title or item["accessory_type"],

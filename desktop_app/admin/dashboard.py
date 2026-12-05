@@ -133,33 +133,34 @@ class AdminDashboard:
         # Dashboard
         self.nav_button("Dashboard", self.show_dashboard)
 
-        # Crochet expandable menu
-        self.crochet_button = self.nav_button(
-            "Crochet       +",
-            self.toggle_crochet
-        )
-
-        self.crochet_menu = tk.Frame(
-            self.sidebar,
-            bg=self.colors["burgundy_dark"]
-        )
-
+        # Department menus
+        self.alert_buttons = {}
+        self.crochet_button = self.nav_button("Crochet       +", self.toggle_crochet)
+        self.alert_buttons["Crochet"] = self.crochet_button
+        self.crochet_menu = tk.Frame(self.sidebar, bg=self.colors["burgundy_dark"])
         self.crochet_open = False
+        self.alert_buttons["Crochet:Yarn"] = self.sub_nav_button(
+            self.crochet_menu, "Yarn", lambda: self.show_category("Yarn"))
+        self.alert_buttons["Crochet:Accessories"] = self.sub_nav_button(
+            self.crochet_menu, "Accessories", lambda: self.show_category("Accessories"))
+        self.alert_buttons["Crochet:Tools"] = self.sub_nav_button(
+            self.crochet_menu, "Tools", lambda: self.show_category("Tools"))
 
-        self.sub_nav_button(
-            "Yarn",
-            lambda: self.show_category("Yarn")
-        )
-
-        self.sub_nav_button(
-            "Accessories",
-            lambda: self.show_category("Accessories")
-        )
-
-        self.sub_nav_button(
-            "Tools",
-            lambda: self.show_category("Tools")
-        )
+        self.jewellery_button = self.nav_button("Jewellery       +", self.toggle_jewellery)
+        self.alert_buttons["Jewellery"] = self.jewellery_button
+        self.jewellery_menu = tk.Frame(self.sidebar, bg=self.colors["burgundy_dark"])
+        self.jewellery_open = False
+        self.alert_buttons["Jewellery:Beads"] = self.sub_nav_button(
+            self.jewellery_menu, "Beads", lambda: self.show_category("Beads"))
+        self.alert_buttons["Jewellery:Strings"] = self.sub_nav_button(
+            self.jewellery_menu, "Strings", lambda: self.show_category("Strings"))
+        self.alert_buttons["Jewellery:Accessories"] = self.sub_nav_button(
+            self.jewellery_menu, "Accessories",
+            lambda: self.show_category("Jewellery Accessories"))
+        self.alert_buttons["Jewellery:Tools"] = self.sub_nav_button(
+            self.jewellery_menu, "Tools", lambda: self.show_category("Jewellery Tools"))
+        self.alert_buttons["Jewellery:Charms"] = self.sub_nav_button(
+            self.jewellery_menu, "Charms", lambda: self.show_category("Charms"))
 
         # Other navigation
         self.nav_button(
@@ -233,46 +234,42 @@ class AdminDashboard:
 
         return button
 
-    def sub_nav_button(self, text, command):
-
+    def sub_nav_button(self, parent_menu, text, command):
         button = tk.Button(
-            self.crochet_menu,
-            text="    " + text,
-            command=command,
-            font=("Segoe UI", 9),
-            bg=self.colors["burgundy_dark"],
-            fg="#F5E7EB",
-            activebackground="#92566A",
-            activeforeground="#FFFFFF",
-            relief="flat",
-            bd=0,
-            cursor="hand2",
-            anchor="w",
-            padx=22,
-            pady=10
+            parent_menu, text="    " + text, command=command,
+            font=("Segoe UI", 9), bg=self.colors["burgundy_dark"],
+            fg="#F5E7EB", activebackground="#92566A",
+            activeforeground="#FFFFFF", relief="flat", bd=0,
+            cursor="hand2", anchor="w", padx=22, pady=10
         )
-
         button.pack(fill="x")
+        return button
 
     # ==================================
-    # CROCHET SUBMENU
+    # DEPARTMENT SUBMENUS
     # ==================================
 
     def toggle_crochet(self):
-
         if self.crochet_open:
-
             self.crochet_menu.pack_forget()
             self.crochet_open = False
-
         else:
-
-            self.crochet_menu.pack(
-                fill="x",
-                padx=8
-            )
-
+            self.crochet_menu.pack(fill="x", padx=8)
             self.crochet_open = True
+            if self.jewellery_open:
+                self.jewellery_menu.pack_forget()
+                self.jewellery_open = False
+
+    def toggle_jewellery(self):
+        if self.jewellery_open:
+            self.jewellery_menu.pack_forget()
+            self.jewellery_open = False
+        else:
+            self.jewellery_menu.pack(fill="x", padx=8)
+            self.jewellery_open = True
+            if self.crochet_open:
+                self.crochet_menu.pack_forget()
+                self.crochet_open = False
 
     # ==================================
     # HEADER
@@ -353,70 +350,146 @@ class AdminDashboard:
     # ==================================
 
     def get_dashboard_data(self):
-        """Read live summary figures and recent stock activity from Neon."""
+        """Read Crochet and Jewellery values, low-stock alerts and recent activity."""
         data = {
-            "item_count": 0,
-            "inventory_value": 0,
-            "low_stock_count": 0,
-            "employee_count": 0,
-            "recent": [],
-            "error": None
+            "item_count": 0, "crochet_value": 0.0, "bracelet_value": 0.0,
+            "total_value": 0.0, "low_stock_items": [], "low_stock_by_section": {},
+            "employee_count": 0, "recent": [], "error": None
         }
-
         try:
             with connect_db() as conn:
                 with conn.cursor() as cursor:
+                    cursor.execute("SELECT COUNT(*) FROM inventory_items")
+                    data["item_count"] = int(cursor.fetchone()[0] or 0)
+
+                    # Crochet value: yarn, Crochet Accessories and Crochet Tools only.
                     cursor.execute("""
-                        SELECT
-                            COUNT(*) AS item_count,
-                            COALESCE(SUM(
-                                CASE
-                                    WHEN ii.category = 'yarn' THEN
-                                        COALESCE((
-                                            SELECT SUM(yrg.roll_count)
-                                            FROM yarn_roll_groups AS yrg
-                                            WHERE yrg.item_id = ii.item_id
-                                        ), 0) * ii.unit_cost
-                                    ELSE ii.quantity * ii.unit_cost
-                                END
-                            ), 0) AS inventory_value,
-                            COUNT(*) FILTER (WHERE ii.quantity <= 5) AS low_stock_count
-                        FROM inventory_items AS ii
+                        SELECT COALESCE(SUM(
+                            CASE WHEN ii.category = 'yarn' THEN
+                                COALESCE((SELECT SUM(roll_count)
+                                          FROM yarn_roll_groups yrg
+                                          WHERE yrg.item_id = ii.item_id), 0) * ii.unit_cost
+                            ELSE ii.quantity * ii.unit_cost END
+                        ), 0)
+                        FROM inventory_items ii
+                        WHERE ii.category IN ('yarn', 'accessory')
+                           OR (ii.category = 'tool' AND EXISTS (
+                               SELECT 1 FROM tool_details td
+                               WHERE td.item_id = ii.item_id
+                           ))
                     """)
-                    row = cursor.fetchone()
-                    data["item_count"] = int(row[0] or 0)
-                    data["inventory_value"] = float(row[1] or 0)
-                    data["low_stock_count"] = int(row[2] or 0)
+                    data["crochet_value"] = float(cursor.fetchone()[0] or 0)
+
+                    # Jewellery value: Beads, Strings, Jewellery Accessories and Jewellery Tools.
+                    cursor.execute("""
+                        SELECT COALESCE(SUM(ii.quantity * ii.unit_cost), 0)
+                        FROM inventory_items ii
+                        WHERE ii.category IN ('bead', 'string', 'jewellery_accessory', 'charm')
+                           OR (ii.category = 'tool' AND EXISTS (
+                               SELECT 1 FROM jewellery_tool_details jtd
+                               WHERE jtd.item_id = ii.item_id
+                           ))
+                    """)
+                    data["bracelet_value"] = float(cursor.fetchone()[0] or 0)
+                    data["total_value"] = data["crochet_value"] + data["bracelet_value"]
+
+                    # Low-stock checks are department-aware. Tools share the legacy
+                    # 'tool' category, so their detail table identifies the department.
+                    cursor.execute("""
+                        SELECT ii.item_id, ii.category, ii.item_name,
+                               CASE WHEN ii.category = 'yarn' THEN COALESCE(
+                                   (SELECT SUM(roll_count) FROM yarn_roll_groups yrg
+                                    WHERE yrg.item_id = ii.item_id), 0)
+                               ELSE ii.quantity END AS stock_level,
+                               CASE WHEN ii.category = 'yarn' THEN 'rolls'
+                                    ELSE ii.unit END AS stock_unit,
+                               COALESCE(yd.yarn_type, ad.accessory_type,
+                                        td.tool_type, bd.bead_type, sd.string_type,
+                                        jad.accessory_type, jtd.tool_type, cd.charm_name, ii.item_name),
+                               CASE
+                                   WHEN ii.category = 'yarn' THEN 'Yarn'
+                                   WHEN ii.category = 'accessory' THEN 'Accessories'
+                                   WHEN ii.category = 'bead' THEN 'Beads'
+                                   WHEN ii.category = 'string' THEN 'Strings'
+                                   WHEN ii.category = 'jewellery_accessory' THEN 'Jewellery Accessories'
+                                   WHEN ii.category = 'charm' THEN 'Charms'
+                                   WHEN ii.category = 'tool' AND jtd.item_id IS NOT NULL THEN 'Jewellery Tools'
+                                   WHEN ii.category = 'tool' AND td.item_id IS NOT NULL THEN 'Tools'
+                                   ELSE 'Other'
+                               END AS department_section
+                        FROM inventory_items ii
+                        LEFT JOIN yarn_details yd ON yd.item_id = ii.item_id
+                        LEFT JOIN accessory_details ad ON ad.item_id = ii.item_id
+                        LEFT JOIN tool_details td ON td.item_id = ii.item_id
+                        LEFT JOIN bead_details bd ON bd.item_id = ii.item_id
+                        LEFT JOIN string_details sd ON sd.item_id = ii.item_id
+                        LEFT JOIN jewellery_accessory_details jad ON jad.item_id = ii.item_id
+                        LEFT JOIN jewellery_tool_details jtd ON jtd.item_id = ii.item_id
+                        LEFT JOIN charm_details cd ON cd.item_id = ii.item_id
+                        WHERE (ii.category = 'yarn' AND COALESCE(
+                                   (SELECT SUM(roll_count) FROM yarn_roll_groups yrg
+                                    WHERE yrg.item_id = ii.item_id), 0) <= 5)
+                           OR (ii.category IN ('accessory', 'bead', 'string', 'jewellery_accessory', 'charm')
+                               AND ii.quantity <= 5)
+                           OR (ii.category = 'tool' AND ii.quantity <= 5
+                               AND (td.item_id IS NOT NULL OR jtd.item_id IS NOT NULL))
+                        ORDER BY ii.category, ii.item_name
+                    """)
+                    for item_id, category, item_name, quantity, unit, display_name, section in cursor.fetchall():
+                        record = {
+                            "item_id": item_id, "category": category,
+                            "name": item_name or display_name or "Unnamed item",
+                            "quantity": float(quantity or 0), "unit": unit or "units",
+                            "section": section
+                        }
+                        data["low_stock_items"].append(record)
+                        data["low_stock_by_section"].setdefault(section, []).append(record)
 
                     cursor.execute("""
-                        SELECT COUNT(*)
-                        FROM users
+                        SELECT COUNT(*) FROM users
                         WHERE role = 'employee' AND is_active = TRUE
                     """)
                     data["employee_count"] = int(cursor.fetchone()[0] or 0)
 
                     cursor.execute("""
-                        SELECT
-                            st.transaction_date,
-                            st.movement_type,
-                            ii.item_name,
-                            st.quantity,
-                            ii.unit,
-                            COALESCE(u.full_name, 'System')
-                        FROM stock_transactions AS st
-                        INNER JOIN inventory_items AS ii
-                            ON ii.item_id = st.item_id
-                        LEFT JOIN users AS u
-                            ON u.user_id = st.user_id
-                        ORDER BY st.transaction_date DESC
-                        LIMIT 8
+                        SELECT st.transaction_date, st.movement_type, ii.item_name,
+                               st.quantity, ii.unit, COALESCE(u.full_name, 'System')
+                        FROM stock_transactions st
+                        INNER JOIN inventory_items ii ON ii.item_id = st.item_id
+                        LEFT JOIN users u ON u.user_id = st.user_id
+                        ORDER BY st.transaction_date DESC LIMIT 8
                     """)
                     data["recent"] = cursor.fetchall()
-
         except Exception as error:
             data["error"] = str(error)
-
         return data
+
+    def update_low_stock_navigation(self, data):
+        """Show red dots on departments and sections that contain low stock."""
+        if not hasattr(self, "alert_buttons"):
+            return
+        sections = data.get("low_stock_by_section", {})
+        crochet_alert = any(sections.get(name) for name in ("Yarn", "Accessories", "Tools"))
+        jewellery_alert = any(sections.get(name) for name in
+                               ("Beads", "Strings", "Jewellery Accessories",
+                                "Jewellery Tools", "Charms"))
+        labels = {
+            "Crochet": "Crochet       ●   +" if crochet_alert else "Crochet       +",
+            "Jewellery": "Jewellery       ●   +" if jewellery_alert else "Jewellery       +",
+            "Crochet:Yarn": "    Yarn     ●" if sections.get("Yarn") else "    Yarn",
+            "Crochet:Accessories": "    Accessories     ●" if sections.get("Accessories") else "    Accessories",
+            "Crochet:Tools": "    Tools     ●" if sections.get("Tools") else "    Tools",
+            "Jewellery:Beads": "    Beads     ●" if sections.get("Beads") else "    Beads",
+            "Jewellery:Strings": "    Strings     ●" if sections.get("Strings") else "    Strings",
+            "Jewellery:Accessories": "    Accessories     ●" if sections.get("Jewellery Accessories") else "    Accessories",
+            "Jewellery:Tools": "    Tools     ●" if sections.get("Jewellery Tools") else "    Tools",
+            "Jewellery:Charms": "    Charms     ●" if sections.get("Charms") else "    Charms"
+        }
+        for name, button in self.alert_buttons.items():
+            active = (name == "Crochet" and crochet_alert) or (
+                name == "Jewellery" and jewellery_alert)
+            button.configure(text=labels.get(name, name),
+                             fg="#FF7777" if active else "#FFFFFF")
 
     def show_dashboard(self):
         self.clear_content()
@@ -449,18 +522,27 @@ class AdminDashboard:
         cards_frame = tk.Frame(self.content, bg=self.colors["background"])
         cards_frame.pack(fill="x")
 
+        self.update_low_stock_navigation(data)
         if data["error"]:
             values = [
                 ("Inventory Items", "—", "Could not retrieve data"),
-                ("Inventory Value", "—", "Could not retrieve data"),
+                ("Crochet Value", "—", "Could not retrieve data"),
+                ("Bracelet Value", "—", "Could not retrieve data"),
+                ("Total Inventory Value", "—", "Could not retrieve data"),
                 ("Low Stock", "—", "Could not retrieve data"),
                 ("Employees", "—", "Could not retrieve data")
             ]
         else:
+            low_items = data["low_stock_items"]
+            low_summary = f'{len(low_items)} items • ' + (", ".join(
+                f'{name}: {len(items)}' for name, items in data["low_stock_by_section"].items()
+            ) or "No alerts")
             values = [
                 ("Inventory Items", f'{data["item_count"]:,}', "Registered stock records"),
-                ("Inventory Value", f'Rs {data["inventory_value"]:,.2f}', "Quantity × unit cost"),
-                ("Low Stock", f'{data["low_stock_count"]:,}', "Quantity at or below 5 units"),
+                ("Crochet Value", f'Rs {data["crochet_value"]:,.2f}', "Yarn, accessories and tools"),
+                ("Bracelet Value", f'Rs {data["bracelet_value"]:,.2f}', "Beads, strings, accessories, tools and charms"),
+                ("Total Inventory Value", f'Rs {data["total_value"]:,.2f}', "Crochet + Bracelet"),
+                ("Low Stock", f'{len(low_items):,}', low_summary),
                 ("Employees", f'{data["employee_count"]:,}', "Active employee accounts")
             ]
 
@@ -491,6 +573,24 @@ class AdminDashboard:
                 font=("Segoe UI", 9), bg=self.colors["background"],
                 fg="#A33A3A", wraplength=850, justify="left"
             ).pack(anchor="w", pady=(12, 0))
+
+        if not data["error"] and data["low_stock_items"]:
+            alerts = tk.Frame(self.content, bg=self.colors["white"],
+                              highlightbackground=self.colors["border"], highlightthickness=1)
+            alerts.pack(fill="x", pady=(16, 0))
+            tk.Label(alerts, text="Low Stock Alerts", font=("Segoe UI", 12, "bold"),
+                     bg=self.colors["white"], fg=self.colors["text"]).pack(anchor="w", padx=16, pady=(10, 5))
+            for record in data["low_stock_items"]:
+                line = tk.Frame(alerts, bg=self.colors["white"])
+                line.pack(fill="x", padx=16, pady=2)
+                tk.Label(line, text="●", fg="#D62828", bg=self.colors["white"],
+                         font=("Segoe UI", 10, "bold")).pack(side="left")
+                tk.Label(line, text=f'{record["name"]}  •  {record["quantity"]:,.2f} {record["unit"]} remaining',
+                         fg=self.colors["text"], bg=self.colors["white"],
+                         font=("Segoe UI", 9)).pack(side="left", padx=8)
+                tk.Label(line, text=record.get("section", record["category"].title()),
+                         fg=self.colors["muted"], bg=self.colors["white"],
+                         font=("Segoe UI", 8)).pack(side="right")
 
         activity = tk.Frame(
             self.content, bg=self.colors["white"],
@@ -556,7 +656,7 @@ class AdminDashboard:
 
         tk.Label(
             self.content,
-            text="Low-stock indicator currently uses a quantity threshold of 5 in each item's stored unit.",
+            text="Low-stock threshold: 5 or fewer stored stock units (rolls, packs or individual pieces).",
             font=("Segoe UI", 8, "italic"),
             bg=self.colors["background"], fg=self.colors["muted"]
         ).pack(anchor="w", pady=(10, 0))
@@ -602,6 +702,40 @@ class AdminDashboard:
             )
 
             return
+        if category == "Beads":
+
+            from desktop_app.admin.beads import BeadsPage
+
+            self.beads_page = BeadsPage(
+                self.content,
+                self.colors
+            )
+
+            return
+
+        if category == "Strings":
+            from desktop_app.admin.strings import StringsPage
+            self.strings_page = StringsPage(self.content, self.colors)
+            return
+
+        if category == "Jewellery Accessories":
+            from desktop_app.admin.jewl_accessories import JewelleryAccessoriesPage
+            self.jewellery_accessories_page = JewelleryAccessoriesPage(
+                self.content, self.colors
+            )
+            return
+
+        if category == "Jewellery Tools":
+            from desktop_app.admin.jewl_tools import JewelleryToolsPage
+            self.jewellery_tools_page = JewelleryToolsPage(
+                self.content, self.colors
+            )
+            return
+
+        if category == "Charms":
+            from desktop_app.admin.charm import CharmPage
+            self.charm_page = CharmPage(self.content, self.colors)
+            return
 
         tk.Label(
             self.content,
@@ -613,7 +747,7 @@ class AdminDashboard:
 
         tk.Label(
             self.content,
-            text=f"Manage your crochet {category.lower()} stock.",
+            text=f"Manage your {category.lower()} inventory.",
             font=("Segoe UI", 10),
             bg=self.colors["background"],
             fg=self.colors["muted"]
