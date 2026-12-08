@@ -6,22 +6,23 @@ from database import connect_db
 
 class AdminDashboard:
 
-    def __init__(self, root, on_logout=None):
-
+    def __init__(self, root, on_logout=None, current_user=None):
         self.root = root
         self.on_logout = on_logout
+        self.current_user = current_user or {}
+        self.admin_user_id = self.current_user.get("user_id")
 
+        # Shared burgundy / blush theme used by every admin page.
         self.colors = {
+            "burgundy": "#702D40",
+            "burgundy_dark": "#542030",
             "background": "#F8F5F5",
             "white": "#FFFFFF",
-            "burgundy": "#702D40",
-            "burgundy_dark": "#542130",
             "pink": "#FBE7ED",
-            "pink_light": "#F9F0F2",
-            "gold": "#B49A72",
-            "text": "#30292B",
-            "muted": "#93898B",
-            "border": "#EAE1E3"
+            "pink_light": "#F9E7ED",
+            "border": "#E8DDE1",
+            "text": "#342B2E",
+            "muted": "#82777B",
         }
 
         self.setup_window()
@@ -163,10 +164,7 @@ class AdminDashboard:
             self.jewellery_menu, "Charms", lambda: self.show_category("Charms"))
 
         # Other navigation
-        self.nav_button(
-            "Employees",
-            lambda: self.show_page("Employees")
-        )
+        self.nav_button("Employees", self.show_employees)
 
         self.nav_button(
             "Inventory Reports",
@@ -206,6 +204,22 @@ class AdminDashboard:
             pady=11,
             anchor="w"
         ).pack(fill="x")
+
+    def show_employees(self):
+        self.clear_content()
+        try:
+            from desktop_app.admin.employees import EmployeesPage
+            self.employees_page = EmployeesPage(
+                self.content,
+                self.colors,
+                admin_user_id=self.admin_user_id
+            )
+        except Exception as error:
+            messagebox.showerror(
+                "Employee Management",
+                f"Unable to open Employee Management:\n\n{error}",
+                parent=self.root
+            )
 
     # ==================================
     # NAVIGATION BUTTONS
